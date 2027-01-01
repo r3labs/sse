@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -373,6 +374,27 @@ func TestClientComment(t *testing.T) {
 	assert.Equal(t, []byte("test"), ev.Data)
 
 	c.Unsubscribe(events)
+}
+
+func TestClientIgnoresCommentsAfterEventID(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, ": before first event\n\n"+
+			"id: 17\ndata: one\n\n"+
+			": keep-alive\n\n"+
+			": mixed with data\ndata: two\n\n")
+	}))
+	defer server.Close()
+
+	var events []*Event
+	client := NewClient(server.URL)
+	err := client.SubscribeRaw(func(e *Event) { events = append(events, e) })
+	require.NoError(t, err)
+	require.Len(t, events, 2)
+	assert.Equal(t, []byte("one"), events[0].Data)
+	assert.Equal(t, []byte("two"), events[1].Data)
+	assert.Equal(t, []byte("17"), events[0].ID)
+	assert.Equal(t, []byte("17"), events[1].ID)
 }
 
 func TestTrimHeader(t *testing.T) {
