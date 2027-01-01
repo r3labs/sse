@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -233,7 +232,7 @@ func (c *Client) readLoop(reader *EventStreamReader, outCh chan *Event, erChan c
 
 		// If we get an error, ignore it.
 		var msg *Event
-		if msg, err = c.processEvent(event); err == nil {
+		if msg, err = c.processEvent(event); err == nil && msg != nil {
 			if len(msg.ID) > 0 {
 				c.LastEventID.Store(msg.ID)
 			} else {
@@ -321,10 +320,7 @@ func (c *Client) request(ctx context.Context, stream string) (*http.Response, er
 
 func (c *Client) processEvent(msg []byte) (event *Event, err error) {
 	var e Event
-
-	if len(msg) < 1 {
-		return nil, errors.New("event message was empty")
-	}
+	var hasField bool
 
 	// Normalize the crlf to lf to make it easier to split the lines.
 	// Split the line by "\n" or "\r", per the spec.
@@ -343,8 +339,13 @@ func (c *Client) processEvent(msg []byte) (event *Event, err error) {
 		case bytes.HasPrefix(line, headerRetry):
 			e.Retry = append([]byte(nil), trimHeader(len(headerRetry), line)...)
 		default:
-			// Ignore any garbage that doesn't match what we're looking for.
+			continue
 		}
+		hasField = true
+	}
+	// Comments and unknown fields are ignored, even when there is a last event ID.
+	if !hasField {
+		return nil, nil
 	}
 
 	// Trim the last "\n" per the spec.
